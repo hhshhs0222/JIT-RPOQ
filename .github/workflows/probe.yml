@@ -2,11 +2,7 @@ name: Runner probe
 on:
   workflow_dispatch:
 jobs:
-  linux:
-    runs-on: ubuntu-latest
+  macos26:
+    runs-on: macos-26
     steps:
-      - run: echo "linux ok"; uname -a
-  macos:
-    runs-on: macos-15
-    steps:
-      - run: echo "macos ok"; xcodebuild -version
+      - run: echo "macos26 ok"; xcodebuild -version
