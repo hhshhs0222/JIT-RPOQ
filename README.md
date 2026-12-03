@@ -48,7 +48,7 @@ JIT 的本质：应用以「被调试」状态启动并挂上 debugserver，`get
 
 1. `brew install xcodegen` → `xcodegen generate`
 2. `xcodebuild -sdk iphoneos CODE_SIGNING_ALLOWED=NO` 编译未签名 arm64 包
-3. 打成 `JITRPOQ-unsigned.ipa` 并上传 artifact
+3. 打成 `JITRPOQ-unsigned.ipa` 并上传 artifact；同时按 `project.yml` 的版本号自动创建 / 更新对应 Release 并附上安装包
 
 下载后用你自己的证书（全能签 / 小白签 / 个人证书）签名安装即可。
 
@@ -59,6 +59,16 @@ JIT 的本质：应用以「被调试」状态启动并挂上 debugserver，`get
 - **批量开启**：应用页点「选择」勾选多个带 `get-task-allow` 的应用，底部「一键开 JIT」会逐个启动并附加。
 - **一键补齐配置**：主页一次完成配对校验 → VPN 探测 → 应用列表 → 图标预载。
 - **一键生成配对文件（iOS 27）**：本机广播 `_remotepairing-pairable-host._tcp`，在设置 › 开发者模式里点「Pair with JIT RPOQ」+ 输入配对码，配对文件直接就位并自动导入。
+
+## 协议与实现边界
+
+本项目只用公开的协议事实与系统接口，不复制任何第三方启动器的实现：
+
+- **配对**：iOS 17.4+ 的 RemotePairing Protocol（Bonjour 服务 `_remotepairing._tcp`、回环入口 `10.7.0.1:49152`）；iOS 27 的本机配对广播 `_remotepairing-pairable-host._tcp`，由 `pairable_host_prepare` / `pairable_host_accept_fd` / `rp_pairing_file_write` 完成。
+- **隧道与进程控制**：`remote_server_connect_rsd` + `process_control_launch_app`（带调试启动）、`debug_proxy_connect_rsd` + `vAttach` / `D` 分离。
+- **JIT 页**：iOS 26 起由内置 `jit26.js` 在 `brk #0xf00d` 处接管，配合 `prepare_memory_region` 标记可执行区域。
+- **第三方代码**：只有 `idevice`（MIT，静态库 `libidevice_ffi.a`，内部静态链接 libplist LGPL-2.1），详见 `THIRD_PARTY_NOTICES.md`。Swift 源码、`jit26.js`、界面与图标均为本项目原创。
+- **签名**：仓库只产出未签名 IPA，签名与安装由使用者用自己的证书完成。
 
 ## 许可证
 
