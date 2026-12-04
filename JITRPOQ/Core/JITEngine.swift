@@ -80,7 +80,7 @@ final class JITEngine {
     private init() {
         var path = (NSTemporaryDirectory() + "rpoq-idevice.log").utf8CString
         _ = path.withUnsafeMutableBufferPointer { buffer in
-            idevice_init_logger(IdeviceLogLevel.Info, IdeviceLogLevel.Info, buffer.baseAddress)
+            idevice_init_logger(unsafeBitCast(UInt32(3), to: IdeviceLogLevel.self), unsafeBitCast(UInt32(3), to: IdeviceLogLevel.self), buffer.baseAddress)
         }
     }
 
@@ -382,7 +382,7 @@ final class JITEngine {
 
         _ = debug_proxy_send_ack(debugProxy)
         _ = debug_proxy_send_ack(debugProxy)
-        _ = send("QStartNoAckMode", proxy: debugProxy, log: log)
+        _ = try? send("QStartNoAckMode", proxy: debugProxy, log: log)
         debug_proxy_set_ack_mode(debugProxy, 0)
 
         if let script, !script.isEmpty {
