@@ -43,6 +43,14 @@ struct RootView: View {
                 .zIndex(20)
             }
         }
+        .overlay {
+            if let request = model.incomingRequest {
+                JITRequestView(request: request)
+                    .environmentObject(model)
+                    .transition(.opacity)
+                    .zIndex(30)
+            }
+        }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 Text(toast)

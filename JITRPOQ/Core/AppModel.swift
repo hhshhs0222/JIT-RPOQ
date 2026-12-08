@@ -64,6 +64,12 @@ final class AppModel: ObservableObject {
     }
 
     @Published var sessionBundle: String?
+    /// 外部应用发来的 JIT 申请
+    @Published var incomingRequest: JITRequest?
+    /// 申请执行的当前阶段，驱动面板进度
+    @Published var requestPhase: JITRequestPhase = .preparing
+    /// 本次申请是否已经成功
+    @Published var requestSucceeded = false
     @Published var homeRequest = UUID()
     @Published var batchRunning = false
     @Published var batchTotal = 0
@@ -73,7 +79,6 @@ final class AppModel: ObservableObject {
     private var iconLoading = false
     private var didAutoRefresh = false
     var activeSession: JITSession?
-    private var pendingAutoBundle: String?
 
     private init() {
         autoMode = UserDefaults.standard.object(forKey: "autoMode") as? Bool ?? true
@@ -536,13 +541,27 @@ final class AppModel: ObservableObject {
     private var canRunLegacy: Bool { true }
 
     func enable(_ app: InstalledApp, script: String? = nil) {
-        guard pairingExists else {
-            lastError = JITEngineError.pairingMissing.localizedDescription
-            return
-        }
         busyBundle = app.bundleID
         lastError = nil
         append(">>> 开启 JIT：\(app.name) [\(app.bundleID)]")
+        Task {
+            do {
+                try await performEnable(app, script: script, progress: nil)
+            } catch {
+                busyBundle = nil
+                fail(error)
+            }
+        }
+    }
+
+    /// 真正执行开启流程。progress 为 nil 表示普通手动操作（不推进外部申请面板）。
+    private func performEnable(_ app: InstalledApp,
+                               script: String?,
+                               progress: ((JITRequestPhase) -> Void)?) async throws {
+        guard pairingExists else {
+            busyBundle = nil
+            throw JITEngineError.pairingMissing
+        }
 
         let bundleID = app.bundleID
         let name = app.name
@@ -555,89 +574,215 @@ final class AppModel: ObservableObject {
         let scriptText = mode.text
         let bundledScript = Self.bundledScript
 
-        Task.detached(priority: .userInitiated) {
-            let emit: (String) -> Void = { line in
-                Task { @MainActor in AppModel.shared.append(line) }
-            }
+        let emit: (String) -> Void = { line in
+            Task { @MainActor in AppModel.shared.append(line) }
+        }
 
-            if mode.needsScript, let scriptText {
-                do {
-                    let session = try JITEngine.shared.startSession(bundleID: bundleID, script: scriptText, log: emit)
-                    session.onFinish = {
-                        Task { @MainActor in
-                            if self.sessionBundle == bundleID {
-                                self.sessionBundle = nil
-                                BackgroundKeepAlive.shared.stop()
-                                self.append("JIT 会话已结束：\(name)")
-                            }
-                        }
-                    }
-                    await MainActor.run {
-                        self.activeSession?.close()
-                        self.activeSession = session
-                        self.sessionBundle = bundleID
-                        self.busyBundle = nil
-                        self.lastBundleID = bundleID
-                        self.toast = "\(name) 的 JIT 已开启"
-                        self.append("JIT 会话运行中：\(name)，已开启后台保活")
-                        BackgroundKeepAlive.shared.start()
-                    }
-                    return
-                } catch {
-                    // 脚本模式失败时回落到调试附加模式，避免直接报错给用户
-                    await MainActor.run {
-                        self.append("脚本模式未建立：\(error.localizedDescription)，改用调试附加模式", error: true)
-                    }
-                }
-            }
-
+        if mode.needsScript, let scriptText {
+            progress?(.runningScript)
             do {
-                let pid = try JITEngine.shared.enableJIT(bundleID: bundleID, log: emit)
-                await MainActor.run {
-                    self.lastBundleID = bundleID
-                    self.append("JIT 已开启：\(name)（PID \(pid)）")
-                }
-
-                // 附加模式跑不动的应用，进程会在几秒内退出
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                let script = bundledScript
-                if !Self.processIsAlive(pid: pid), !script.isEmpty {
-                    await MainActor.run {
-                        self.scriptOnlyApps.insert(bundleID)
-                        self.append("检测到 \(name) 在附加模式下退出，判定为需要 iOS 26 脚本，自动重新开启", error: true)
-                    }
-                    let session = try JITEngine.shared.startSession(bundleID: bundleID, script: script, log: emit)
-                    session.onFinish = {
-                        Task { @MainActor in
-                            if self.sessionBundle == bundleID {
-                                self.sessionBundle = nil
-                                BackgroundKeepAlive.shared.stop()
-                                self.append("JIT 会话已结束：\(name)")
-                            }
+                let session = try await Task.detached(priority: .userInitiated) {
+                    try JITEngine.shared.startSession(bundleID: bundleID, script: scriptText, log: emit)
+                }.value
+                session.onFinish = {
+                    Task { @MainActor in
+                        if self.sessionBundle == bundleID {
+                            self.sessionBundle = nil
+                            BackgroundKeepAlive.shared.stop()
+                            self.append("JIT 会话已结束：\(name)")
                         }
                     }
-                    await MainActor.run {
-                        self.activeSession?.close()
-                        self.activeSession = session
-                        self.sessionBundle = bundleID
-                        self.busyBundle = nil
-                        self.toast = "\(name) 的 JIT 已开启（脚本模式）"
-                        BackgroundKeepAlive.shared.start()
-                    }
-                    return
                 }
-
-                await MainActor.run {
-                    self.busyBundle = nil
-                    self.toast = "\(name) 的 JIT 已开启"
-                }
+                progress?(.keepingAlive)
+                self.activeSession?.close()
+                self.activeSession = session
+                self.sessionBundle = bundleID
+                self.busyBundle = nil
+                self.lastBundleID = bundleID
+                self.toast = "\(name) 的 JIT 已开启"
+                self.append("JIT 会话运行中：\(name)，已开启后台保活")
+                BackgroundKeepAlive.shared.start()
+                return
             } catch {
-                await MainActor.run {
-                    self.busyBundle = nil
-                    self.fail(error)
-                }
+                append("脚本模式未建立：\(error.localizedDescription)，改用调试附加模式", error: true)
             }
         }
+
+        progress?(.launchingApp)
+        do {
+            let pid = try await Task.detached(priority: .userInitiated) {
+                try JITEngine.shared.enableJIT(bundleID: bundleID, log: emit)
+            }.value
+            progress?(.attaching)
+            self.lastBundleID = bundleID
+            self.append("JIT 已开启：\(name)（PID \(pid)）")
+
+            // 附加模式跑不动的应用，进程会在几秒内退出
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            let fallbackScript = bundledScript
+            if !Self.processIsAlive(pid: pid), !fallbackScript.isEmpty {
+                self.scriptOnlyApps.insert(bundleID)
+                self.append("检测到 \(name) 在附加模式下退出，判定为需要 iOS 26 脚本，自动重新开启", error: true)
+                progress?(.runningScript)
+                let session = try await Task.detached(priority: .userInitiated) {
+                    try JITEngine.shared.startSession(bundleID: bundleID, script: fallbackScript, log: emit)
+                }.value
+                session.onFinish = {
+                    Task { @MainActor in
+                        if self.sessionBundle == bundleID {
+                            self.sessionBundle = nil
+                            BackgroundKeepAlive.shared.stop()
+                            self.append("JIT 会话已结束：\(name)")
+                        }
+                    }
+                }
+                progress?(.keepingAlive)
+                self.activeSession?.close()
+                self.activeSession = session
+                self.sessionBundle = bundleID
+                self.busyBundle = nil
+                self.toast = "\(name) 的 JIT 已开启（脚本模式）"
+                BackgroundKeepAlive.shared.start()
+                return
+            }
+
+            self.busyBundle = nil
+            self.toast = "\(name) 的 JIT 已开启"
+        } catch {
+            self.busyBundle = nil
+            throw error
+        }
+    }
+
+    // MARK: - 外部申请
+
+    /// 执行一次外部应用发来的 JIT 申请
+    func execute(_ request: JITRequest) async {
+        requestPhase = .preparing
+        requestSucceeded = false
+        busyBundle = request.bundleID
+        try? await Task.sleep(nanoseconds: 220_000_000)
+
+        guard pairingExists else {
+            requestPhase = .failed(JITEngineError.pairingMissing.localizedDescription)
+            busyBundle = nil
+            return
+        }
+
+        requestPhase = .checkingPairing
+        do {
+            _ = try JITEngine.shared.validatePairingFile()
+        } catch {
+            requestPhase = .failed(error.localizedDescription)
+            busyBundle = nil
+            return
+        }
+
+        // 应用列表可能还没拉，等一小会儿
+        var target = app(named: request.bundleID)
+        if target == nil {
+            refreshApps(force: true)
+            for _ in 0..<20 {
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                if let found = app(named: request.bundleID) { target = found; break }
+            }
+        }
+        guard let target else {
+            requestPhase = .failed("设备上没有找到 \(request.bundleID)，请确认应用已安装")
+            busyBundle = nil
+            return
+        }
+
+        requestPhase = .connectingTunnel
+        var reachable = false
+        for _ in 0..<4 {
+            let probe = await Task.detached(priority: .utility) {
+                JITEngine.shared.probeLoopback()
+            }.value
+            if probe.ok {
+                reachable = true
+                vpnConnected = true
+                vpnPort = probe.port
+                vpnMessage = probe.message
+                break
+            }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+        }
+        guard reachable else {
+            requestPhase = .failed("LocalDevVPN 未连接，无法建立隧道")
+            busyBundle = nil
+            return
+        }
+
+        requestPhase = .launchingApp
+        do {
+            try await performEnable(target, script: request.script) { [weak self] phase in
+                Task { @MainActor in self?.requestPhase = phase }
+            }
+            requestPhase = .keepingAlive
+            requestSucceeded = true
+            requestPhase = .returning
+            append("外部申请已完成：\(request.displayName)")
+            if request.autoReturn, returnURL(request) != nil {
+                try? await Task.sleep(nanoseconds: 550_000_000)
+                returnToCaller()
+            } else {
+                requestPhase = .finished
+            }
+        } catch {
+            requestPhase = .failed(error.localizedDescription)
+            busyBundle = nil
+        }
+    }
+
+    private func returnURL(_ request: JITRequest) -> URL? {
+        if let url = request.returnURL { return url }
+        // 没有显式回跳地址时，直接用隧道把目标应用拉到前台
+        return nil
+    }
+
+    /// 回到调用方应用
+    func returnToCaller() {
+        guard let request = incomingRequest else { return }
+        if let url = request.returnURL {
+            append("回跳：\(url.absoluteString)")
+            UIApplication.shared.open(url, options: [:]) { [weak self] ok in
+                guard !ok else { return }
+                Task { @MainActor in
+                    self?.append("回跳失败，改用隧道启动目标应用", error: true)
+                    self?.launchRequestedApp()
+                }
+            }
+            return
+        }
+        launchRequestedApp()
+    }
+
+    private func launchRequestedApp() {
+        guard let request = incomingRequest else { return }
+        let bundleID = request.bundleID
+        let name = request.displayName
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try JITEngine.shared.launchApp(bundleID: bundleID) { line in
+                        Task { @MainActor in AppModel.shared.append(line) }
+                    }
+                }.value
+                append("已切回 \(name)")
+            } catch {
+                append("切回失败：\(error.localizedDescription)", error: true)
+            }
+            incomingRequest = nil
+            requestPhase = .finished
+        }
+    }
+
+    func cancelIncomingRequest() {
+        incomingRequest = nil
+        requestPhase = .preparing
+        requestSucceeded = false
+        busyBundle = nil
     }
 
     nonisolated static func processIsAlive(pid: Int32) -> Bool {
@@ -734,19 +879,24 @@ final class AppModel: ObservableObject {
         case "", "vpn":
             append("已回到 JIT RPOQ，重新检测 VPN")
             probeVPN()
-        case "enable", "auto":
+        case "enable", "jit", "auto":
+            // 外部应用主动申请：优先走完整申请流程（带面板、脚本、回跳）
+            if let request = JITRequest.parse(url) {
+                append("收到 JIT 申请：\(request.bundleID)（来自 \(request.displaySource)）")
+                incomingRequest = request
+                requestPhase = .preparing
+                return
+            }
+            // 只有 bundle 参数的旧式链接，保持兼容
             guard let bundle else {
                 lastError = "链接缺少 bundle 参数"
                 return
             }
-            pendingAutoBundle = bundle
-            append("收到自动开启请求：\(bundle)")
-            if !apps.isEmpty, let app = app(named: bundle) {
-                enable(app)
-                pendingAutoBundle = nil
-            } else {
-                refreshApps()
-            }
+            let legacy = JITRequest(bundleID: bundle, appName: nil, sourceName: nil,
+                                    script: nil, scriptRequired: false,
+                                    returnURL: nil, autoReturn: false)
+            incomingRequest = legacy
+            requestPhase = .preparing
         case "launch":
             if let bundle, let app = app(named: bundle) {
                 launchOnly(app)
@@ -763,10 +913,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 应用列表刷新完成后，处理挂起的自动开启请求。
+    /// 应用列表刷新完成后，补一次图标，供申请面板显示真实图标。
     func consumePendingAuto() {
-        guard let bundle = pendingAutoBundle, let app = app(named: bundle) else { return }
-        pendingAutoBundle = nil
-        enable(app)
+        guard incomingRequest != nil else { return }
+        loadIconsIfNeeded()
     }
 }

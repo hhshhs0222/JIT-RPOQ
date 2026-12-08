@@ -24,6 +24,7 @@ struct HomeView: View {
                     vpnCard
                     quickActions
                     automationCard
+                    requestCard
                     tipsCard
                 }
                 .padding(.horizontal, 16)
@@ -337,6 +338,57 @@ struct HomeView: View {
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.textSecondary)
                 .textSelection(.enabled)
+        }
+    }
+
+    private var requestCard: some View {
+        Card(title: "外部应用申请 JIT", systemImage: "arrow.down.left.topright.arrow.up.right") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("任何应用用一条链接就能让本启动器帮它开 JIT：先弹面板显示是哪个应用，再走进度，完成后自动跳回。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("jitrpoq://enable?bundle=com.foo.game")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Theme.accent)
+                Text("&name=游戏名&from=调用方&back=game://jit-done")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Theme.textSecondary)
+                Text("&script64=Base64脚本  或  &scriptname=jit26")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .textSelection(.enabled)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.cardAlt)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 5) {
+                parameterRow("bundle", "目标应用 Bundle ID，必填")
+                parameterRow("name / from", "面板上显示的应用名与调用方")
+                parameterRow("script64 / script", "这个应用要跑的自定义脚本")
+                parameterRow("scriptname", "用启动器内置脚本（jit26）")
+                parameterRow("back", "完成后回跳的地址，一般是调用方自己的 scheme")
+                parameterRow("auto=0", "不自动回跳，停在完成界面")
+            }
+        }
+    }
+
+    private func parameterRow(_ key: String, _ desc: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(key)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.accent2)
+                .frame(width: 92, alignment: .leading)
+            Text(desc)
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
     }
 
