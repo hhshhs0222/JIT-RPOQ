@@ -49,6 +49,7 @@ struct JITRequest: Identifiable, Equatable {
     ///   require_script=1    强制走脚本模式
     ///   back                完成后回跳的完整 URL
     ///   auto=0              不自动回跳
+    @MainActor
     static func parse(_ url: URL) -> JITRequest? {
         guard url.scheme?.lowercased() == "jitrpoq" else { return nil }
         let host = (url.host ?? "").lowercased()

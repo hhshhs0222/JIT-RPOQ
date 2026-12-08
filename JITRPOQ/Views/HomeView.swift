@@ -342,7 +342,7 @@ struct HomeView: View {
     }
 
     private var requestCard: some View {
-        Card(title: "外部应用申请 JIT", systemImage: "arrow.down.left.topright.arrow.up.right") {
+        Card(title: "外部应用申请 JIT", systemImage: "arrow.up.right.square") {
             VStack(alignment: .leading, spacing: 6) {
                 Text("任何应用用一条链接就能让本启动器帮它开 JIT：先弹面板显示是哪个应用，再走进度，完成后自动跳回。")
                     .font(.system(size: 12))

@@ -747,10 +747,15 @@ final class AppModel: ObservableObject {
         if let url = request.returnURL {
             append("回跳：\(url.absoluteString)")
             UIApplication.shared.open(url, options: [:]) { [weak self] ok in
-                guard !ok else { return }
                 Task { @MainActor in
-                    self?.append("回跳失败，改用隧道启动目标应用", error: true)
-                    self?.launchRequestedApp()
+                    guard let self else { return }
+                    if ok {
+                        self.incomingRequest = nil
+                        self.requestPhase = .finished
+                    } else {
+                        self.append("回跳失败，改用隧道启动目标应用", error: true)
+                        self.launchRequestedApp()
+                    }
                 }
             }
             return
