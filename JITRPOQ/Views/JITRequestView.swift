@@ -208,7 +208,7 @@ struct JITRequestView: View {
                 Spacer(minLength: 0)
             }
 
-            if case .failed = phase {
+            if isFailed {
                 ActionButton(title: "关闭", systemImage: "xmark", prominent: true) {
                     model.cancelIncomingRequest()
                 }
@@ -224,6 +224,11 @@ struct JITRequestView: View {
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 18)
+    }
+
+    private var isFailed: Bool {
+        if case .failed = phase { return true }
+        return false
     }
 
     private var statusText: String {
