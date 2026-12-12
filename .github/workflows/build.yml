@@ -73,8 +73,16 @@ jobs:
           ASSET="JITRPOQ-${VERSION}-unsigned.ipa"
           cp out/JITRPOQ-unsigned.ipa "out/${ASSET}"
           echo "Publishing ${TAG} (build ${BUILD})"
+          NOTES=".github/release-notes/${TAG}.md"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "out/${ASSET}" --clobber
+            if [ -f "${NOTES}" ]; then
+              gh release edit "${TAG}" --notes-file "${NOTES}" --title "JIT RPOQ ${TAG}"
+            fi
+          elif [ -f "${NOTES}" ]; then
+            gh release create "${TAG}" "out/${ASSET}" \
+              --title "JIT RPOQ ${TAG}" \
+              --notes-file "${NOTES}"
           else
             gh release create "${TAG}" "out/${ASSET}" \
               --title "JIT RPOQ ${TAG}" \
