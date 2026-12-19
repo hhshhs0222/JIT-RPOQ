@@ -537,8 +537,12 @@ final class AppModel: ObservableObject {
         return (false, nil)
     }
 
-    /// iOS 26 上也先试附加模式，只有已知必须脚本的应用才跳过
-    private var canRunLegacy: Bool { true }
+    /// iOS 26 起 JIT 必须在调试器持续守着 brk #0xf00d 时才可用，
+    /// 「attach 完立刻 detach」的老路只会得到一个假成功。
+    private var canRunLegacy: Bool {
+        if #available(iOS 26.0, *) { return false }
+        return true
+    }
 
     func enable(_ app: InstalledApp, script: String? = nil) {
         busyBundle = app.bundleID
@@ -599,9 +603,18 @@ final class AppModel: ObservableObject {
                 self.sessionBundle = bundleID
                 self.busyBundle = nil
                 self.lastBundleID = bundleID
-                self.toast = "\(name) 的 JIT 已开启"
+                self.toast = "\(name) 的 JIT 会话已接管"
                 self.append("JIT 会话运行中：\(name)，已开启后台保活")
                 BackgroundKeepAlive.shared.start()
+
+                // 真成功判定：脚本必须真的为它标记过 JIT 页，而不是「进程没崩」
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                if session.stats.preparedRegions > 0 {
+                    self.append("\(name) 已真实握手：标记 \(session.stats.preparedRegions) 段 JIT 内存（\(session.stats.preparedBytes) 字节）")
+                    self.toast = "\(name) 的 JIT 已真正开启"
+                } else {
+                    self.append("\(name) 会话在线，但还没收到 JIT 页申请：应用可能尚未需要 JIT，或它不实现 brk #0xf00d 协议", error: true)
+                }
                 return
             } catch {
                 append("脚本模式未建立：\(error.localizedDescription)，改用调试附加模式", error: true)

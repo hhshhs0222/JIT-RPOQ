@@ -514,6 +514,9 @@ final class JITSession {
 
     var onFinish: (() -> Void)?
 
+    /// 脚本层统计：是否真的为应用标记过 JIT 页
+    let stats = JITStats()
+
     init(bundleID: String, pid: Int32, tunnel: DeviceTunnel, remoteServer: OpaquePointer,
          processControl: OpaquePointer, debugProxy: OpaquePointer, log: @escaping (String) -> Void) {
         self.bundleID = bundleID
@@ -535,7 +538,7 @@ final class JITSession {
                 return
             }
             do {
-                let runner = JITScriptRunner()
+                let runner = JITScriptRunner(stats: self.stats)
                 _ = try runner.run(script: script, pid: self.pid, proxy: proxy, log: self.log)
                 self.log("JIT 会话结束")
             } catch {

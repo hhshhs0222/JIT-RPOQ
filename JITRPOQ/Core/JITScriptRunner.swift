@@ -20,10 +20,41 @@ enum JITScriptError: LocalizedError {
     }
 }
 
+/// 会话统计：用来判断 JIT 是否真的握手，而不是只看进程活着。
+final class JITStats {
+    private let lock = NSLock()
+    private var preparedRegionsStorage = 0
+    private var preparedBytesStorage: UInt64 = 0
+
+    var preparedRegions: Int {
+        lock.lock(); defer { lock.unlock() }
+        return preparedRegionsStorage
+    }
+
+    var preparedBytes: UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        return preparedBytesStorage
+    }
+
+    func recordPrepare(size: UInt64) {
+        lock.lock(); defer { lock.unlock() }
+        preparedRegionsStorage += 1
+        preparedBytesStorage &+= size
+    }
+}
+
 final class JITScriptRunner {
     private var context: JSContext?
     private var proxy: OpaquePointer?
     private var logHandler: ((String) -> Void)?
+    private let stats: JITStats
+
+    init(stats: JITStats = JITStats()) {
+        self.stats = stats
+    }
+
+    /// 脚本是否真的被应用请求过 JIT 页
+    var preparedRegions: Int { stats.preparedRegions }
 
     func run(script: String, pid: Int32, proxy: OpaquePointer, log: @escaping (String) -> Void) throws -> String {
         self.proxy = proxy
@@ -143,14 +174,23 @@ final class JITScriptRunner {
             }
             offset += count
         }
+
+        stats.recordPrepare(size: size)
+        logHandler?("已标记可执行 \(pageCount) 页 @ \(String(format: "0x%llx", start))")
     }
 
+    /// 按官方 StikDebug `fillAddress` 的约定写 9 位十六进制地址（0xf00000000 … 0xf）。
+    /// iOS 的 JIT 页地址是 0x1_xxxx_xxxx 这种 9 位量级，截成 8 位会写到错地址。
     private func writeAddress(_ address: UInt64, into buffer: inout [UInt8], at index: Int) {
-        let hexDigits = Array(String(format: "%016llx", address))
-        // debugserver 的地址是 8 位十六进制、按半字节填充，这里取低 8 位并前补 0
-        let low8 = Array(hexDigits.suffix(8))
-        for (offset, character) in low8.enumerated() {
-            buffer[index + offset] = character.asciiValue ?? 0x30
+        let masks: [UInt64] = [
+            0xf00000000, 0x0f0000000, 0x00f000000,
+            0x000f00000, 0x0000f0000, 0x00000f000,
+            0x000000f00, 0x0000000f0, 0x00000000f,
+        ]
+        for (offset, mask) in masks.enumerated() {
+            let shift = UInt64((masks.count - 1 - offset) * 4)
+            let nibble = UInt8((address & mask) >> shift)
+            buffer[index + offset] = hexNibble(nibble)
         }
     }
 
