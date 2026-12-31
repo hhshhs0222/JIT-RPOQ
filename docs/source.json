@@ -3,7 +3,7 @@
   "identifier": "com.rpoq.jitlauncher.source",
   "subtitle": "JIT 启动器历史版本",
   "description": "JIT RPOQ 全部版本的未签名 IPA。安装时由签名工具用你自己的证书签名。",
-  "iconURL": "https://hhshhs0222.github.io/JIT-RPOQ/icon.png",
+  "iconURL": "https://raw.githubusercontent.com/hhshhs0222/JIT-RPOQ/main/docs/icon.png",
   "headerURL": "",
   "website": "https://github.com/hhshhs0222/JIT-RPOQ",
   "tintColor": "#3DDC97",
@@ -17,7 +17,7 @@
       "developerName": "MOUSTACHE Studios",
       "subtitle": "iOS JIT 启动器",
       "localizedDescription": "为有 get-task-allow 的应用开启 JIT；iOS 26 走 brk #0xf00d 常驻会话；支持外部应用通过 jitrpoq://enable 申请。",
-      "iconURL": "https://hhshhs0222.github.io/JIT-RPOQ/icon.png",
+      "iconURL": "https://raw.githubusercontent.com/hhshhs0222/JIT-RPOQ/main/docs/icon.png",
       "tintColor": "#3DDC97",
       "category": "utilities",
       "versions": [
