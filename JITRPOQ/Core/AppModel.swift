@@ -56,6 +56,11 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(Array(scriptOnlyApps), forKey: "scriptOnlyApps") }
     }
 
+    /// 每个应用绑定的脚本名（"jit26" 表示内置 26 脚本，其它为自定义/导入脚本文件名）
+    @Published var scriptAssignments: [String: String] {
+        didSet { UserDefaults.standard.set(scriptAssignments, forKey: "scriptAssignments") }
+    }
+
     @Published var language: String {
         didSet { UserDefaults.standard.set(language, forKey: "language") }
     }
@@ -86,6 +91,7 @@ final class AppModel: ObservableObject {
         lastBundleID = UserDefaults.standard.string(forKey: "lastBundleID")
         favourites = Set(UserDefaults.standard.stringArray(forKey: "favourites") ?? [])
         scriptOnlyApps = Set(UserDefaults.standard.stringArray(forKey: "scriptOnlyApps") ?? [])
+        scriptAssignments = UserDefaults.standard.dictionary(forKey: "scriptAssignments") as? [String: String] ?? [:]
         language = UserDefaults.standard.string(forKey: "language") ?? AppLanguage.zh.rawValue
         skyAnimation = UserDefaults.standard.object(forKey: "skyAnimation") as? Bool ?? true
         JITEngine.shared.setLogSink { [weak self] line in
@@ -529,6 +535,9 @@ final class AppModel: ObservableObject {
     /// - iOS 26 起先用调试附加模式尝试，若目标进程随即死亡，说明它需要脚本接管 brk
     private func decideMode(app: InstalledApp, script: String?) -> (needsScript: Bool, text: String?) {
         if let script, !script.isEmpty { return (true, script) }
+        if let assigned = assignedScript(for: app.bundleID), !assigned.isEmpty {
+            return (true, assigned)
+        }
         let mustScript = scriptOnlyApps.contains(app.bundleID)
         if mustScript || (Self.deviceNeedsScript && useIOS26Script && !canRunLegacy) {
             let text = Self.bundledScript
@@ -853,6 +862,41 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: - 脚本
+
+    /// 自定义脚本目录（与「脚本」页一致）
+    static var scriptsDirectory: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = docs.appendingPathComponent("Scripts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// 可分配的全部脚本标签
+    static func availableScriptNames() -> [String] {
+        let custom = (try? FileManager.default.contentsOfDirectory(atPath: scriptsDirectory.path))?
+            .filter { $0.hasSuffix(".js") }
+            .sorted() ?? []
+        return ["jit26"] + custom
+    }
+
+    /// 绑定在这个应用上的脚本内容；没绑定返回 nil
+    func assignedScript(for bundleID: String) -> String? {
+        guard let name = scriptAssignments[bundleID] else { return nil }
+        if name == "jit26" { return Self.bundledScript }
+        let url = Self.scriptsDirectory.appendingPathComponent(name)
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    /// 分配 / 取消分配（name 为 nil 表示取消）
+    func assignScript(_ name: String?, to bundleID: String) {
+        if let name {
+            scriptAssignments[bundleID] = name
+            append("已为 \(bundleID) 分配脚本：\(name)")
+        } else {
+            scriptAssignments.removeValue(forKey: bundleID)
+            append("已取消 \(bundleID) 的脚本分配")
+        }
+    }
 
     static var bundledScript: String { loadScript(named: "jit26") ?? "" }
 

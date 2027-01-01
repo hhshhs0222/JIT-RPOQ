@@ -7,6 +7,7 @@ import SwiftUI
 import UIKit
 
 struct AppsView: View {
+    @State private var assigningTarget: InstalledApp?
     @EnvironmentObject var model: AppModel
     @State private var query = ""
     @State private var filter: Filter = .jit
@@ -89,6 +90,10 @@ struct AppsView: View {
             .refreshable { model.refreshApps() }
             .onAppear {
                 model.loadIconsIfNeeded()
+            }
+            .sheet(item: $assigningTarget) { app in
+                ScriptAssignSheet(app: app)
+                    .environmentObject(model)
             }
         }
     }
@@ -239,6 +244,14 @@ struct AppsView: View {
                 Label("开启 JIT", systemImage: "bolt.fill")
             }
             Button {
+                assigningTarget = app
+            } label: {
+                Label(model.scriptAssignments[app.bundleID] == nil
+                      ? "分配脚本"
+                      : "分配脚本（当前：\(model.scriptAssignments[app.bundleID]!)）",
+                      systemImage: "doc.badge.plus")
+            }
+            Button {
                 model.launchOnly(app)
             } label: {
                 Label("普通启动", systemImage: "play.fill")
@@ -253,6 +266,84 @@ struct AppsView: View {
                     UIPasteboard.general.string = url.absoluteString
                 } label: {
                     Label("复制跳转链接", systemImage: "link")
+                }
+            }
+        }
+    }
+}
+
+
+/// 为某个应用分配脚本：内置 26 脚本 / 导入的 / 自建的，点谁分配谁，可随时取消
+private struct ScriptAssignSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let app: InstalledApp
+
+    private var current: String? { model.scriptAssignments[app.bundleID] }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button {
+                        model.assignScript(nil, to: app.bundleID)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text("不分配（默认流程）")
+                                .foregroundStyle(Theme.textPrimary)
+                            Spacer()
+                            if current == nil {
+                                Image(systemName: "checkmark").foregroundStyle(Theme.accent)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("\(app.name) · \(app.bundleID)")
+                }
+
+                Section("可用脚本") {
+                    ForEach(AppModel.availableScriptNames(), id: \.self) { name in
+                        Button {
+                            model.assignScript(name, to: app.bundleID)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: name == "jit26" ? "bolt.fill" : "doc.text")
+                                    .foregroundStyle(Theme.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(name == "jit26" ? "jit26.js（内置 26 脚本）" : name)
+                                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(Theme.textPrimary)
+                                    Text(name == "jit26" ? "官方 universal.js · brk #0xf00d" : "自定义 / 导入脚本")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Theme.textSecondary)
+                                }
+                                Spacer()
+                                if current == name {
+                                    Image(systemName: "checkmark").foregroundStyle(Theme.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if current != nil {
+                    Section {
+                        Button(role: .destructive) {
+                            model.assignScript(nil, to: app.bundleID)
+                            dismiss()
+                        } label: {
+                            Label("取消分配", systemImage: "xmark.circle")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("分配脚本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }.foregroundStyle(Theme.accent)
                 }
             }
         }
