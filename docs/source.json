@@ -22,6 +22,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.6.1",
+          "buildVersion": "15",
+          "date": "2027-01-01T02:14:00Z",
+          "localizedDescription": "一键连 VPN 拆成 saluteVPN / LocalDevVPN 两个入口，LocalDevVPN 下架后照旧可用",
+          "downloadURL": "https://github.com/hhshhs0222/JIT-RPOQ/releases/download/v1.6.1/JITRPOQ-1.6.1-unsigned.ipa",
+          "size": 6920146,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.6.0",
           "buildVersion": "14",
           "date": "2027-01-01T01:33:00Z",
