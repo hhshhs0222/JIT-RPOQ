@@ -22,6 +22,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.6.0",
+          "buildVersion": "14",
+          "date": "2027-01-01T01:33:00Z",
+          "localizedDescription": "长按应用可「分配脚本」：内置 26 / 导入 / 自建脚本随插件绑定，之后开 JIT 自动使用，可取消",
+          "downloadURL": "https://github.com/hhshhs0222/JIT-RPOQ/releases/download/v1.6.0/JITRPOQ-1.6.0-unsigned.ipa",
+          "size": 6918511,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.5.1",
           "buildVersion": "13",
           "date": "2026-12-19T10:43:11Z",
