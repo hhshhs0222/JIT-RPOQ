@@ -108,19 +108,29 @@ struct HomeView: View {
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                 Text(model.vpnConnected
-                     ? "LocalDevVPN 回环已连接，可以开 JIT"
-                     : "点「去开启」会打开 LocalDevVPN 并自动连接，连上后自动回到本 App")
+                     ? "回环隧道已连接，可以开 JIT"
+                     : "点「去开启」选 saluteVPN 或 LocalDevVPN，连上后自动回到本 App")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !model.vpnConnected {
-                Button("去开启") {
-                    model.openLocalDevVPN()
+                Menu {
+                    Button {
+                        model.openVPN(.salute)
+                    } label: {
+                        Label("连接 saluteVPN", systemImage: "shield.lefthalf.filled")
+                    }
+                    Button {
+                        model.openVPN(.localdev)
+                    } label: {
+                        Label("连接 LocalDevVPN", systemImage: "shield")
+                    }
+                } label: {
+                    Text("去开启")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.red)
                 }
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Theme.red)
-                .buttonStyle(.plain)
             }
             Spacer()
             Button {
@@ -229,7 +239,7 @@ struct HomeView: View {
     }
 
     private var vpnCard: some View {
-        Card(title: "LocalDevVPN 回环", systemImage: "network") {
+        Card(title: "回环隧道", systemImage: "network") {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.vpnConnected ? "10.7.0.1 可连接" : "需要先连接 VPN")
@@ -246,8 +256,11 @@ struct HomeView: View {
                 ActionButton(title: "重新检测", systemImage: "arrow.clockwise") {
                     model.probeVPN()
                 }
-                ActionButton(title: "去开启 VPN", systemImage: "lock.shield", prominent: !model.vpnConnected) {
-                    model.openLocalDevVPN()
+                ActionButton(title: "saluteVPN", systemImage: "shield.lefthalf.filled", prominent: !model.vpnConnected) {
+                    model.openVPN(.salute)
+                }
+                ActionButton(title: "LocalDevVPN", systemImage: "shield") {
+                    model.openVPN(.localdev)
                 }
             }
         }
@@ -396,7 +409,7 @@ struct HomeView: View {
         Card(title: "使用顺序", systemImage: "list.number") {
             VStack(alignment: .leading, spacing: 8) {
                 tip("1", "导入配对文件（经典或 RPP）")
-                tip("2", "打开 LocalDevVPN 并连接")
+                tip("2", "连接 saluteVPN 或 LocalDevVPN")
                 tip("3", "在「应用」页点一下目标应用，自动开 JIT")
                 tip("4", "应用退出后重开时再点一次，或让它跳 jitrpoq://enable")
             }

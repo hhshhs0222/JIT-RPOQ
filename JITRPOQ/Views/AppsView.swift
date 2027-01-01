@@ -106,7 +106,7 @@ struct AppsView: View {
             Text(model.pairingExists ? "还没读取应用列表" : "请先导入配对文件")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
-            Text(model.vpnConnected ? "点右上角刷新，读取设备上的应用" : "打开 LocalDevVPN 连接后，再点刷新")
+            Text(model.vpnConnected ? "点右上角刷新，读取设备上的应用" : "先连接 saluteVPN 或 LocalDevVPN，再点刷新")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
             ActionButton(title: "刷新应用列表", systemImage: "arrow.clockwise", prominent: true, disabled: !model.pairingExists) {

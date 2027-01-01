@@ -916,20 +916,42 @@ final class AppModel: ObservableObject {
 
     // MARK: - 自动开启
 
-    /// 用原版 LocalDevVPN 的 enable 链接：它会自动连接，连上后按 scheme 回跳本 App。
-    func openLocalDevVPN() {
-        guard let url = URL(string: "localdevvpn://enable?scheme=jitrpoq") else { return }
-        append("正在打开 LocalDevVPN 并自动连接…")
+    enum VPNKind: String {
+        case salute = "salutevpn"
+        case localdev = "localdevvpn"
+
+        var displayName: String {
+            switch self {
+            case .salute: return "saluteVPN"
+            case .localdev: return "LocalDevVPN"
+            }
+        }
+
+        var installURL: String {
+            switch self {
+            case .salute: return "https://github.com/hhshhs0222/saluteVPN/releases"
+            case .localdev: return "https://apps.apple.com/us/app/localdevvpn/id6755608044"
+            }
+        }
+    }
+
+    /// 两个隧道 App 都支持 enable 链接：打开即自动连接，连上后按 scheme 回跳本 App。
+    func openVPN(_ kind: VPNKind) {
+        guard let url = URL(string: "\(kind.rawValue)://enable?scheme=jitrpoq") else { return }
+        append("正在打开 \(kind.displayName) 并自动连接…")
         UIApplication.shared.open(url, options: [:]) { [weak self] opened in
             guard !opened else { return }
             Task { @MainActor in
-                self?.append("没打开 LocalDevVPN，跳 App Store", error: true)
-                if let store = URL(string: "https://apps.apple.com/us/app/localdevvpn/id6755608044") {
-                    UIApplication.shared.open(store)
+                self?.append("没打开 \(kind.displayName)：可能没安装。", error: true)
+                if let fallback = URL(string: kind.installURL) {
+                    UIApplication.shared.open(fallback)
                 }
             }
         }
     }
+
+    /// 旧入口保留：等价于打开 LocalDevVPN。
+    func openLocalDevVPN() { openVPN(.localdev) }
 
     func handleURL(_ url: URL) {
         guard let scheme = url.scheme?.lowercased(), scheme == "jitrpoq" else { return }
