@@ -23,7 +23,7 @@ enum JITEngineError: LocalizedError {
         case .pairingInvalid(let detail):
             return "配对文件无法解析：\(detail)"
         case .loopbackUnreachable:
-            return "连不上 10.7.0.1:49152。请先打开 LocalDevVPN 并连接 VPN（iOS 26 必须）。"
+            return "连不上 10.7.0.1:49152。请先打开 saluteVPN 或 LocalDevVPN 并连接 VPN（iOS 26 必须）。"
         case .ffi(let detail):
             return detail
         case .message(let text):
@@ -212,7 +212,22 @@ final class JITEngine {
         return handle
     }
 
-    func createTunnel(hostname: String = "JIT-RPOQ", port: UInt16? = nil) throws -> DeviceTunnel {
+    /// 建隧道的两条协议路径
+    enum TunnelMode: String {
+        /// `_remoted` + RSD：先连 lockdownd（62078），启动 tunnel service，再 RSD 握手
+        case remotexpc = "RemoteXPC/RSD"
+        /// `_remotepairing`：直接连 49152，走 RPPairing JSON 握手
+        case rppairing = "RPPairing"
+
+        var defaultPort: UInt16 {
+            switch self {
+            case .remotexpc: return 62078
+            case .rppairing: return JITEngine.remotePairingPort
+            }
+        }
+    }
+
+    func createTunnel(hostname: String = "JIT-RPOQ", port: UInt16? = nil, mode: TunnelMode = .rppairing) throws -> DeviceTunnel {
         let pairing = try openPairingHandle()
         defer { rp_pairing_file_free(pairing) }
 
@@ -230,22 +245,36 @@ final class JITEngine {
 
         let error = withUnsafePointer(to: &addr) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                tunnel_create_rppairing(
-                    sa,
-                    socklen_t(MemoryLayout<sockaddr_in>.size),
-                    hostname,
-                    pairing,
-                    nil,
-                    nil,
-                    &tunnel.adapter,
-                    &tunnel.handshake
-                )
+                switch mode {
+                case .remotexpc:
+                    return tunnel_create_remotexpc(
+                        sa,
+                        socklen_t(MemoryLayout<sockaddr_in>.size),
+                        hostname,
+                        pairing,
+                        nil,
+                        nil,
+                        &tunnel.adapter,
+                        &tunnel.handshake
+                    )
+                case .rppairing:
+                    return tunnel_create_rppairing(
+                        sa,
+                        socklen_t(MemoryLayout<sockaddr_in>.size),
+                        hostname,
+                        pairing,
+                        nil,
+                        nil,
+                        &tunnel.adapter,
+                        &tunnel.handshake
+                    )
+                }
             }
         }
 
         if let error {
             tunnel.close()
-            throw consume(error, fallback: "RPP 隧道建立失败（确认 LocalDevVPN 已连接）")
+            throw consume(error, fallback: "\(mode.rawValue) 隧道建立失败（\(Self.targetIP):\(usePort)，确认 saluteVPN 或 LocalDevVPN 已连接）")
         }
         guard tunnel.adapter != nil, tunnel.handshake != nil else {
             tunnel.close()
@@ -254,19 +283,29 @@ final class JITEngine {
         return tunnel
     }
 
-    /// 自动找可用端口建立隧道。
+    /// 自动按多策略建隧道：先用 lockdown+RSD（62078），再用 RPPairing（49152/49153/62078）。
     func createTunnelAuto(hostname: String = "JIT-RPOQ", log: ((String) -> Void)? = nil) throws -> DeviceTunnel {
         var lastError: Error = JITEngineError.loopbackUnreachable
         let probe = probeLoopback()
-        let ports = [probe.port].compactMap { $0 } + Self.fallbackPorts
-        for port in Array(Set(ports)).sorted() {
+        var attempts: [(TunnelMode, UInt16)] = []
+        for mode in [TunnelMode.remotexpc, .rppairing] {
+            if mode == .remotexpc { attempts.append((mode, 62078)) }
+            if let probed = probe.port { attempts.append((mode, probed)) }
+            for fallback in Self.fallbackPorts where !attempts.contains(where: { $0.1 == fallback && $0.0 == mode }) {
+                attempts.append((mode, fallback))
+            }
+        }
+        var seen = Set<String>()
+        for (mode, port) in attempts {
+            let key = "\(mode.rawValue)-\(port)"
+            guard seen.insert(key).inserted else { continue }
             do {
-                let tunnel = try createTunnel(hostname: hostname, port: port)
-                log?("隧道已建立：\(Self.targetIP):\(port)")
+                let tunnel = try createTunnel(hostname: hostname, port: port, mode: mode)
+                log?("隧道已建立：\(mode.rawValue) \(Self.targetIP):\(port)")
                 return tunnel
             } catch {
                 lastError = error
-                log?("端口 \(port) 连接失败：\(error.localizedDescription)")
+                log?("\(mode.rawValue) \(Self.targetIP):\(port) 失败：\(error.localizedDescription)")
             }
         }
         throw lastError
