@@ -22,6 +22,15 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.6.4",
+          "buildVersion": "18",
+          "date": "2027-01-02T03:10:00Z",
+          "localizedDescription": "Bonjour 解析 RemotePairing 真实端口（回环优先），修隧道被对端 RST",
+          "downloadURL": "https://github.com/hhshhs0222/JIT-RPOQ/releases/download/v1.6.4/JITRPOQ-1.6.4-unsigned.ipa",
+          "size": 6958170,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.6.1",
           "buildVersion": "15",
           "date": "2027-01-01T02:14:00Z",
