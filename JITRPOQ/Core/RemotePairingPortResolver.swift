@@ -30,16 +30,18 @@ enum RemotePairingPortResolver {
         lock.unlock()
     }
 
-    /// 解析端口；失败返回 nil（调用方自己决定退回哪个端口）。
+    /// 解析端口；NWBrowser 拿不到时用 NetServiceBrowser 再扫一遍，都失败才返回 nil。
     static func resolvePort(timeout: TimeInterval = 5) -> (port: UInt16, source: String)? {
-        let worker = Worker()
-        let result = worker.run(timeout: timeout)
-        if let result {
+        if let result = Worker().run(timeout: timeout) {
             record("\(result.source) 端口 \(result.port)")
-        } else {
-            record("未发现 _remotepairing 服务（退回默认端口）")
+            return result
         }
-        return result
+        if let result = NetServiceWorker().run(timeout: timeout) {
+            record("\(result.source) 端口 \(result.port)")
+            return result
+        }
+        record("NWBrowser 与 NetServiceBrowser 均未发现 _remotepairing 服务")
+        return nil
     }
 
     private final class Worker {
@@ -126,6 +128,66 @@ enum RemotePairingPortResolver {
             browser?.cancel()
             connection?.cancel()
             done.signal()
+        }
+    }
+}
+
+
+/// 老 API 兜底：部分系统版本上只有 NetService 能解析出 lo 接口上的 `_remotepairing`。
+private final class NetServiceWorker: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+
+    private let done = DispatchSemaphore(value: 0)
+    private let browser = NetServiceBrowser()
+    private var services: [NetService] = []
+    private var best: (port: UInt16, loopback: Bool)?
+
+    func run(timeout: TimeInterval) -> (port: UInt16, source: String)? {
+        browser.delegate = self
+        browser.includesPeerToPeer = true
+        browser.searchForServices(ofType: "_remotepairing._tcp.", inDomain: "local.")
+        let deadline = Date().addingTimeInterval(timeout)
+        while best == nil && Date() < deadline {
+            RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.05)))
+        }
+        browser.stop()
+        services.forEach { $0.stop() }
+        guard let best, best.port != 0 else { return nil }
+        return (best.port, best.loopback ? "NetService(回环)" : "NetService")
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        services.append(service)
+        service.delegate = self
+        service.resolve(withTimeout: 4)
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+        done.signal()
+    }
+
+    func netServiceDidResolveAddress(_ sender: NetService) {
+        guard sender.port > 0, sender.port <= Int(UInt16.max) else { return }
+        let loopback = (sender.addresses ?? []).contains { Self.isLoopback($0) }
+        if let current = best, current.loopback, !loopback { return }
+        best = (UInt16(sender.port), loopback)
+        done.signal()
+    }
+
+    private static func isLoopback(_ data: Data) -> Bool {
+        data.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: sockaddr.self) else { return false }
+            switch Int32(base.pointee.sa_family) {
+            case AF_INET:
+                let addr = raw.load(as: sockaddr_in.self)
+                return UInt32(bigEndian: addr.sin_addr.s_addr) == 0x7F00_0001
+            case AF_INET6:
+                let addr6 = raw.load(as: sockaddr_in6.self)
+                var v6 = addr6.sin6_addr
+                let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+                return bytes.count == 16 && bytes.prefix(15).allSatisfy { $0 == 0 } && bytes[15] == 1
+            default:
+                return false
+            }
         }
     }
 }
