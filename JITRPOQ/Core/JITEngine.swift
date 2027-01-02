@@ -23,7 +23,7 @@ enum JITEngineError: LocalizedError {
         case .pairingInvalid(let detail):
             return "配对文件无法解析：\(detail)"
         case .loopbackUnreachable:
-            return "连不上 10.7.0.1:49152。请先打开 saluteVPN 或 LocalDevVPN 并连接 VPN（iOS 26 必须）。"
+            return "连不上 10.7.0.1:49152。请先打开 LocalDevVPN 并连接 VPN（iOS 26 必须）。"
         case .ffi(let detail):
             return detail
         case .message(let text):
@@ -162,24 +162,6 @@ final class JITEngine {
         return docs.appendingPathComponent("pairing.mobiledevicepairing")
     }
 
-    /// 打印配对文件的格式特征，用于判断 RPP 是否被拒（HostID / HostCertificate 是否存在）。
-    func pairingDiagnostics() -> String {
-        let url = pairingFileURL()
-        guard let data = try? Data(contentsOf: url) else { return "配对文件缺失" }
-        var text = "配对文件 \(data.count) 字节"
-        let raw: String
-        if data.count > 8, String(data: data.prefix(8), encoding: .utf8) == "bplist00" {
-            raw = "(二进制 plist)"
-        } else {
-            raw = String(data: data, encoding: .utf8) ?? "(不可读文本)"
-        }
-        let keys = ["HostID", "HostCertificate", "HostPrivateKey", "DeviceCertificate", "RootCertificate", "UDID", "WiFiMAC"]
-        let hit = keys.filter { raw.contains($0) || raw.contains($0.replacingOccurrences(of: "Certificate", with: "Cert")) }
-        text += "，识别字段：\(hit.isEmpty ? "无" : hit.joined(separator: ", "))"
-        if !raw.contains("HostID") { text += "（缺少 HostID，RPP pair-verify 会被设备直接重置）" }
-        return text
-    }
-
     func hasPairingFile() -> Bool {
         FileManager.default.fileExists(atPath: pairingFileURL().path)
     }
@@ -230,22 +212,7 @@ final class JITEngine {
         return handle
     }
 
-    /// 建隧道的两条协议路径
-    enum TunnelMode: String {
-        /// `_remoted` + RSD：先连 lockdownd（62078），启动 tunnel service，再 RSD 握手
-        case remotexpc = "RemoteXPC/RSD"
-        /// `_remotepairing`：直接连 49152，走 RPPairing JSON 握手
-        case rppairing = "RPPairing"
-
-        var defaultPort: UInt16 {
-            switch self {
-            case .remotexpc: return 62078
-            case .rppairing: return JITEngine.remotePairingPort
-            }
-        }
-    }
-
-    func createTunnel(hostname: String = "JIT-RPOQ", port: UInt16? = nil, mode: TunnelMode = .rppairing, ip: String? = nil) throws -> DeviceTunnel {
+    func createTunnel(hostname: String = "JIT-RPOQ", port: UInt16? = nil) throws -> DeviceTunnel {
         let pairing = try openPairingHandle()
         defer { rp_pairing_file_free(pairing) }
 
@@ -254,9 +221,8 @@ final class JITEngine {
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = usePort.bigEndian
-        let hostIP = ip ?? Self.targetIP
-        guard inet_pton(AF_INET, hostIP, &addr.sin_addr) == 1 else {
-            throw JITEngineError.message("无法解析地址 \(hostIP)")
+        guard inet_pton(AF_INET, Self.targetIP, &addr.sin_addr) == 1 else {
+            throw JITEngineError.message("无法解析回环地址 \(Self.targetIP)")
         }
 
         let tunnel = DeviceTunnel()
@@ -264,36 +230,22 @@ final class JITEngine {
 
         let error = withUnsafePointer(to: &addr) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                switch mode {
-                case .remotexpc:
-                    return tunnel_create_remotexpc(
-                        sa,
-                        socklen_t(MemoryLayout<sockaddr_in>.size),
-                        hostname,
-                        pairing,
-                        nil,
-                        nil,
-                        &tunnel.adapter,
-                        &tunnel.handshake
-                    )
-                case .rppairing:
-                    return tunnel_create_rppairing(
-                        sa,
-                        socklen_t(MemoryLayout<sockaddr_in>.size),
-                        hostname,
-                        pairing,
-                        nil,
-                        nil,
-                        &tunnel.adapter,
-                        &tunnel.handshake
-                    )
-                }
+                tunnel_create_rppairing(
+                    sa,
+                    socklen_t(MemoryLayout<sockaddr_in>.size),
+                    hostname,
+                    pairing,
+                    nil,
+                    nil,
+                    &tunnel.adapter,
+                    &tunnel.handshake
+                )
             }
         }
 
         if let error {
             tunnel.close()
-            throw consume(error, fallback: "\(mode.rawValue) 隧道建立失败（\(hostIP):\(usePort)，确认 saluteVPN 或 LocalDevVPN 已连接）")
+            throw consume(error, fallback: "RPP 隧道建立失败（确认 LocalDevVPN 已连接）")
         }
         guard tunnel.adapter != nil, tunnel.handshake != nil else {
             tunnel.close()
@@ -302,52 +254,19 @@ final class JITEngine {
         return tunnel
     }
 
-    /// 自动建隧道：先用设备 Bonjour 通告的真实 RemotePairing 端口，再退 lockdown+RSD / 兜底端口。
+    /// 自动找可用端口建立隧道。
     func createTunnelAuto(hostname: String = "JIT-RPOQ", log: ((String) -> Void)? = nil) throws -> DeviceTunnel {
         var lastError: Error = JITEngineError.loopbackUnreachable
         let probe = probeLoopback()
-        if let probed = probe.port {
-            log?("回环 TCP 可达：\(Self.targetIP):\(probed)")
-        } else {
-            log?("回环 TCP 探测：\(probe.message)")
-        }
-
-        var attempts: [(TunnelMode, UInt16)] = []
-        if let discovered = RemotePairingPortResolver.resolvePort() {
-            attempts.append((.rppairing, discovered.port))
-            log?("Bonjour 发现 RemotePairing 端口：\(discovered.port)（\(discovered.source)）")
-        } else {
-            log?("Bonjour 未发现 _remotepairing 服务，退回默认端口")
-        }
-        attempts.append((.remotexpc, 62078))
-        if let probed = probe.port { attempts.append((.rppairing, probed)) }
-        for fallback in Self.fallbackPorts {
-            attempts.append((.rppairing, fallback))
-        }
-        for fallback in Self.fallbackPorts where fallback != 62078 {
-            attempts.append((.remotexpc, fallback))
-        }
-
-        // 有些系统的 remotepairing 只绑在 127.0.0.1 上，经隧道反而连不到，这里补直连尝试。
-        for port in Self.fallbackPorts {
-            attempts.append((.rppairing, port))
-        }
-
-        var seen = Set<String>()
-        for (mode, port) in attempts {
-            let key = "\(mode.rawValue)-\(port)"
-            guard seen.insert(key).inserted else { continue }
-            for host in [Self.targetIP, "127.0.0.1"] {
-                let key2 = "\(key)@\(host)"
-                guard seen.insert(key2).inserted else { continue }
-                do {
-                    let tunnel = try createTunnel(hostname: hostname, port: port, mode: mode, ip: host)
-                    log?("隧道已建立：\(mode.rawValue) \(host):\(port)")
-                    return tunnel
-                } catch {
-                    lastError = error
-                    log?("\(mode.rawValue) \(host):\(port) 失败：\(error.localizedDescription)")
-                }
+        let ports = [probe.port].compactMap { $0 } + Self.fallbackPorts
+        for port in Array(Set(ports)).sorted() {
+            do {
+                let tunnel = try createTunnel(hostname: hostname, port: port)
+                log?("隧道已建立：\(Self.targetIP):\(port)")
+                return tunnel
+            } catch {
+                lastError = error
+                log?("端口 \(port) 连接失败：\(error.localizedDescription)")
             }
         }
         throw lastError
