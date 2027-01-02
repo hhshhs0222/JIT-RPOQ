@@ -245,7 +245,7 @@ final class JITEngine {
         }
     }
 
-    func createTunnel(hostname: String = "JIT-RPOQ", port: UInt16? = nil, mode: TunnelMode = .rppairing) throws -> DeviceTunnel {
+    func createTunnel(hostname: String = "JIT-RPOQ", port: UInt16? = nil, mode: TunnelMode = .rppairing, ip: String? = nil) throws -> DeviceTunnel {
         let pairing = try openPairingHandle()
         defer { rp_pairing_file_free(pairing) }
 
@@ -254,8 +254,9 @@ final class JITEngine {
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = usePort.bigEndian
-        guard inet_pton(AF_INET, Self.targetIP, &addr.sin_addr) == 1 else {
-            throw JITEngineError.message("无法解析回环地址 \(Self.targetIP)")
+        let hostIP = ip ?? Self.targetIP
+        guard inet_pton(AF_INET, hostIP, &addr.sin_addr) == 1 else {
+            throw JITEngineError.message("无法解析地址 \(hostIP)")
         }
 
         let tunnel = DeviceTunnel()
@@ -292,7 +293,7 @@ final class JITEngine {
 
         if let error {
             tunnel.close()
-            throw consume(error, fallback: "\(mode.rawValue) 隧道建立失败（\(Self.targetIP):\(usePort)，确认 saluteVPN 或 LocalDevVPN 已连接）")
+            throw consume(error, fallback: "\(mode.rawValue) 隧道建立失败（\(hostIP):\(usePort)，确认 saluteVPN 或 LocalDevVPN 已连接）")
         }
         guard tunnel.adapter != nil, tunnel.handshake != nil else {
             tunnel.close()
@@ -327,17 +328,26 @@ final class JITEngine {
             attempts.append((.remotexpc, fallback))
         }
 
+        // 有些系统的 remotepairing 只绑在 127.0.0.1 上，经隧道反而连不到，这里补直连尝试。
+        for port in Self.fallbackPorts {
+            attempts.append((.rppairing, port))
+        }
+
         var seen = Set<String>()
         for (mode, port) in attempts {
             let key = "\(mode.rawValue)-\(port)"
             guard seen.insert(key).inserted else { continue }
-            do {
-                let tunnel = try createTunnel(hostname: hostname, port: port, mode: mode)
-                log?("隧道已建立：\(mode.rawValue) \(Self.targetIP):\(port)")
-                return tunnel
-            } catch {
-                lastError = error
-                log?("\(mode.rawValue) \(Self.targetIP):\(port) 失败：\(error.localizedDescription)")
+            for host in [Self.targetIP, "127.0.0.1"] {
+                let key2 = "\(key)@\(host)"
+                guard seen.insert(key2).inserted else { continue }
+                do {
+                    let tunnel = try createTunnel(hostname: hostname, port: port, mode: mode, ip: host)
+                    log?("隧道已建立：\(mode.rawValue) \(host):\(port)")
+                    return tunnel
+                } catch {
+                    lastError = error
+                    log?("\(mode.rawValue) \(host):\(port) 失败：\(error.localizedDescription)")
+                }
             }
         }
         throw lastError
