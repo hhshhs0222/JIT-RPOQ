@@ -301,18 +301,32 @@ final class JITEngine {
         return tunnel
     }
 
-    /// 自动按多策略建隧道：先用 lockdown+RSD（62078），再用 RPPairing（49152/49153/62078）。
+    /// 自动建隧道：先用设备 Bonjour 通告的真实 RemotePairing 端口，再退 lockdown+RSD / 兜底端口。
     func createTunnelAuto(hostname: String = "JIT-RPOQ", log: ((String) -> Void)? = nil) throws -> DeviceTunnel {
         var lastError: Error = JITEngineError.loopbackUnreachable
         let probe = probeLoopback()
-        var attempts: [(TunnelMode, UInt16)] = []
-        for mode in [TunnelMode.remotexpc, .rppairing] {
-            if mode == .remotexpc { attempts.append((mode, 62078)) }
-            if let probed = probe.port { attempts.append((mode, probed)) }
-            for fallback in Self.fallbackPorts where !attempts.contains(where: { $0.1 == fallback && $0.0 == mode }) {
-                attempts.append((mode, fallback))
-            }
+        if let probed = probe.port {
+            log?("回环 TCP 可达：\(Self.targetIP):\(probed)")
+        } else {
+            log?("回环 TCP 探测：\(probe.message)")
         }
+
+        var attempts: [(TunnelMode, UInt16)] = []
+        if let discovered = RemotePairingPortResolver.resolvePort() {
+            attempts.append((.rppairing, discovered.port))
+            log?("Bonjour 发现 RemotePairing 端口：\(discovered.port)（\(discovered.source)）")
+        } else {
+            log?("Bonjour 未发现 _remotepairing 服务，退回默认端口")
+        }
+        attempts.append((.remotexpc, 62078))
+        if let probed = probe.port { attempts.append((.rppairing, probed)) }
+        for fallback in Self.fallbackPorts {
+            attempts.append((.rppairing, fallback))
+        }
+        for fallback in Self.fallbackPorts where fallback != 62078 {
+            attempts.append((.remotexpc, fallback))
+        }
+
         var seen = Set<String>()
         for (mode, port) in attempts {
             let key = "\(mode.rawValue)-\(port)"
