@@ -162,6 +162,24 @@ final class JITEngine {
         return docs.appendingPathComponent("pairing.mobiledevicepairing")
     }
 
+    /// 打印配对文件的格式特征，用于判断 RPP 是否被拒（HostID / HostCertificate 是否存在）。
+    func pairingDiagnostics() -> String {
+        let url = pairingFileURL()
+        guard let data = try? Data(contentsOf: url) else { return "配对文件缺失" }
+        var text = "配对文件 \(data.count) 字节"
+        let raw: String
+        if data.count > 8, String(data: data.prefix(8), encoding: .utf8) == "bplist00" {
+            raw = "(二进制 plist)"
+        } else {
+            raw = String(data: data, encoding: .utf8) ?? "(不可读文本)"
+        }
+        let keys = ["HostID", "HostCertificate", "HostPrivateKey", "DeviceCertificate", "RootCertificate", "UDID", "WiFiMAC"]
+        let hit = keys.filter { raw.contains($0) || raw.contains($0.replacingOccurrences(of: "Certificate", with: "Cert")) }
+        text += "，识别字段：\(hit.isEmpty ? "无" : hit.joined(separator: ", "))"
+        if !raw.contains("HostID") { text += "（缺少 HostID，RPP pair-verify 会被设备直接重置）" }
+        return text
+    }
+
     func hasPairingFile() -> Bool {
         FileManager.default.fileExists(atPath: pairingFileURL().path)
     }

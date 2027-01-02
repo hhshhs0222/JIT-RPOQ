@@ -487,6 +487,7 @@ final class AppModel: ObservableObject {
         isLoadingApps = true
         lastError = nil
         append("读取应用列表…")
+        append(JITEngine.shared.pairingDiagnostics())
 
         Task.detached(priority: .userInitiated) {
             do {
